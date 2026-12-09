@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Учёт финансов</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1c1f23;--muted:#6b7280;--line:#e5e7eb;--accent:#2563eb;--inc:#16a34a;--exp:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--text:#e8eaed;--muted:#9aa1ab;--line:#2a2f37;--accent:#3b82f6;--inc:#4ade80;--exp:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:22px;margin:0}
+h2{font-size:14px;margin:0 0 12px;color:var(--muted);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}
+.stats .card{margin:0}
+.stats b{display:block;font-size:22px;margin-top:4px}
+.inc{color:var(--inc)}.exp{color:var(--exp)}.muted{color:var(--muted)}
+input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.seg{display:flex}
+.seg button{flex:1;border-radius:0}
+.seg button:first-child{border-radius:8px 0 0 8px}
+.seg button:last-child{border-radius:0 8px 8px 0}
+.seg button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.row{display:flex;gap:6px}
+.row select{flex:1;min-width:0}
+table{width:100%;border-collapse:collapse}
+td{padding:9px 6px;border-top:1px solid var(--line)}
+tr:first-child td{border-top:none}
+td.r{text-align:right;white-space:nowrap}
+.del{border:none;background:none;color:var(--muted);padding:2px 8px}
+#err{color:var(--exp);min-height:1.2em;margin:10px 0 0}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Учёт финансов</h1>
+    <input type="month" id="month" aria-label="Месяц">
+  </header>
+
+  <section class="stats">
+    <div class="card"><span class="muted">Доходы</span><b class="inc" id="inc">—</b></div>
+    <div class="card"><span class="muted">Расходы</span><b class="exp" id="exp">—</b></div>
+    <div class="card"><span class="muted">Баланс</span><b id="bal">—</b></div>
+  </section>
+
+  <section class="card">
+    <h2>Новая операция</h2>
+    <form id="form">
+      <div class="seg" id="seg">
+        <button type="button" data-kind="expense" class="on">Расход</button>
+        <button type="button" data-kind="income">Доход</button>
+      </div>
+      <label>Сумма, ₽<input id="amount" type="number" min="0.01" step="0.01" required></label>
+      <label>Категория
+        <div class="row"><select id="cat" required></select><button type="button" id="addCat" title="Новая категория">＋</button></div>
+      </label>
+      <label>Дата<input id="date" type="date" required></label>
+      <label>Заметка<input id="note" maxlength="255"></label>
+      <button class="primary" type="submit">Добавить</button>
+    </form>
+    <p id="err"></p>
+  </section>
+
+  <section class="card">
+    <h2>По категориям</h2>
+    <table id="bycat"></table>
+  </section>
+
+  <section class="card">
+    <h2>Операции</h2>
+    <table id="list"></table>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const money = n => new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB'}).format(Number(n));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = () => new Date().toLocaleDateString('sv');
+let kind = 'expense', cats = [];
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch(path, {method, headers: {'Content-Type': 'application/json'}, body: body && JSON.stringify(body)});
+  if (!r.ok) {
+    let msg = 'Проверьте введённые данные';
+    try { const j = await r.json(); if (typeof j.detail === 'string') msg = j.detail; } catch {}
+    throw new Error(msg);
+  }
+  return r.status === 204 ? null : r.json();
+}
+async function run(fn) {
+  try { $('#err').textContent = ''; await fn(); } catch (e) { $('#err').textContent = e.message; }
+}
+function range() {
+  const [y, m] = $('#month').value.split('-');
+  return `date_from=${y}-${m}-01&date_to=${y}-${m}-${new Date(y, m, 0).getDate()}`;
+}
+function renderCats() {
+  const o = cats.filter(c => c.kind === kind);
+  $('#cat').innerHTML = o.length ? o.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')
+                                 : '<option value="">нет категорий</option>';
+}
+async function refresh() {
+  const q = range();
+  const [s, tx] = await Promise.all([api('/summary?' + q), api('/transactions?limit=200&' + q)]);
+  $('#inc').textContent = money(s.income);
+  $('#exp').textContent = money(s.expense);
+  $('#bal').textContent = money(s.balance);
+  $('#bal').className = Number(s.balance) >= 0 ? 'inc' : 'exp';
+  const cls = k => k === 'income' ? 'inc' : 'exp';
+  $('#bycat').innerHTML = s.by_category.map(c =>
+    `<tr><td>${esc(c.name)}</td><td class="r ${cls(c.kind)}">${money(c.total)}</td></tr>`).join('')
+    || '<tr><td class="muted">Пока пусто</td></tr>';
+  $('#list').innerHTML = tx.map(t =>
+    `<tr><td class="muted">${t.occurred_on}</td>
+     <td>${esc(t.category.name)}<div class="muted">${esc(t.note)}</div></td>
+     <td class="r ${cls(t.kind)}">${t.kind === 'income' ? '+' : '−'}${money(t.amount)}</td>
+     <td><button class="del" data-id="${t.id}" title="Удалить">✕</button></td></tr>`).join('')
+    || '<tr><td class="muted">Операций за этот месяц нет</td></tr>';
+}
+
+$('#seg').onclick = e => {
+  if (!e.target.dataset.kind) return;
+  kind = e.target.dataset.kind;
+  document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('on', b === e.target));
+  renderCats();
+};
+$('#addCat').onclick = () => run(async () => {
+  const name = prompt(kind === 'income' ? 'Новая категория дохода:' : 'Новая категория расхода:');
+  if (!name || !name.trim()) return;
+  const c = await api('/categories', 'POST', {name: name.trim(), kind});
+  cats = await api('/categories');
+  renderCats();
+  $('#cat').value = c.id;
+});
+$('#form').onsubmit = e => {
+  e.preventDefault();
+  run(async () => {
+    if (!$('#cat').value) throw new Error('Сначала создайте категорию (кнопка ＋)');
+    await api('/transactions', 'POST', {
+      amount: $('#amount').value, category_id: Number($('#cat').value),
+      occurred_on: $('#date').value, note: $('#note').value.trim() || null,
+    });
+    $('#amount').value = ''; $('#note').value = '';
+    await refresh();
+  });
+};
+$('#list').onclick = e => {
+  const id = e.target.dataset.id;
+  if (id && confirm('Удалить операцию?')) run(async () => { await api('/transactions/' + id, 'DELETE'); await refresh(); });
+};
+$('#month').onchange = () => run(refresh);
+
+$('#month').value = today().slice(0, 7);
+$('#date').value = today();
+run(async () => { cats = await api('/categories'); renderCats(); await refresh(); });
+</script>
+</body>
+</html>
