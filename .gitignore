@@ -1,6 +1,40 @@
-__pycache__/
-.venv/
-*.db
-.pytest_cache/
+# Секреты
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Тесты, линтеры, покрытие
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+allure-results/
+playwright-report/
+test-results/
+
+# Данные времени выполнения
+*.db
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+
+# IDE
 .idea/
+.vscode/
+
+# ОС
+.DS_Store
+Thumbs.db
